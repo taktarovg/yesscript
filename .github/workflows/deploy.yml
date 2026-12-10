@@ -1,0 +1,75 @@
+name: Deploy YesScript 2.0 to Production
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: deploy-yesscript
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Origin Server via Gateway
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH Keys & ProxyJump
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          # Save jump gateway key (Yandex Cloud)
+          echo "${{ secrets.JUMP_SSH_PRIVATE_KEY }}" > ~/.ssh/id_jump
+          chmod 600 ~/.ssh/id_jump
+
+          # Save target server key (ADMAN)
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_target
+          chmod 600 ~/.ssh/id_target
+
+          # Configure SSH client
+          cat << 'EOF' > ~/.ssh/config
+          Host yandex-gateway
+              HostName 158.160.243.85
+              User agent
+              IdentityFile ~/.ssh/id_jump
+              StrictHostKeyChecking no
+              UserKnownHostsFile /dev/null
+
+          Host composit-origin
+              HostName 46.8.203.122
+              User agent
+              IdentityFile ~/.ssh/id_target
+              ProxyJump yandex-gateway
+              StrictHostKeyChecking no
+              UserKnownHostsFile /dev/null
+          EOF
+
+      - name: Execute Remote Deploy on Server
+        run: |
+          ssh composit-origin 'bash -se' << 'EOF'
+            set -euo pipefail
+            echo "==> Pulling latest changes..."
+            cd /home/agent/yesscript
+            git fetch origin main
+            git reset --hard origin/main
+
+            echo "==> Installing dependencies..."
+            npm ci --prefer-offline --no-audit
+
+            echo "==> Applying database migrations..."
+            npx prisma db push --skip-generate
+
+            echo "==> Building Next.js production bundle..."
+            npm run build
+
+            echo "==> Restarting YesScript systemd service..."
+            sudo systemctl restart yesscript.service
+
+            echo "==> Verifying service status..."
+            sleep 2
+            sudo systemctl is-active --quiet yesscript.service && echo "YesScript is ACTIVE and healthy!"
+          EOF
