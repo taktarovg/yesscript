@@ -1,0 +1,201 @@
+// Prisma Schema for YesScript Platform
+// Database: PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  MANAGER
+  ROP
+  ADMIN
+}
+
+enum Industry {
+  DENTISTRY
+  MEDICINE
+  REALTY
+  EDTECH
+  B2B
+  HOTEL
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum LeadStatus {
+  NEW
+  IN_PROGRESS
+  QUALIFIED
+  WON
+  LOST
+}
+
+model Organization {
+  id           String      @id @default(cuid())
+  name         String
+  inn          String?
+  contactPhone String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  users        User[]
+  scripts      Script[]
+  callAudits   CallAudit[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String        @id @default(cuid())
+  email          String        @unique
+  name           String
+  phone          String?
+  passwordHash   String?
+  role           Role          @default(USER)
+  avatarUrl      String?
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  scriptsCreated Script[]      @relation("CreatedScripts")
+  bookPurchases  BookPurchase[]
+  lessonProgress LessonProgress[]
+  callAudits     CallAudit[]
+
+  @@map("users")
+}
+
+model Script {
+  id             String        @id @default(cuid())
+  title          String
+  slug           String        @unique
+  description    String?
+  industry       Industry      @default(OTHER)
+  contentJson    Json          // Дерево шагов, реплик, ответов и кнопок возражений
+  isTemplate     Boolean       @default(false)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String?
+  createdBy      User?         @relation("CreatedScripts", fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@map("scripts")
+}
+
+model BookPurchase {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount        Decimal       @db.Decimal(10, 2)
+  status        PaymentStatus @default(PENDING)
+  paymentSystem String?       // T-Bank, Prodamus, etc.
+  paymentId     String?       @unique
+  bookFormat    String        @default("DIGITAL") // DIGITAL, AUDIO, BUNDLE
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("book_purchases")
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  title       String
+  slug        String   @unique
+  description String?
+  coverImage  String?
+  isPublished Boolean  @default(false)
+  order       Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lessons     Lesson[]
+
+  @@map("courses")
+}
+
+model Lesson {
+  id              String           @id @default(cuid())
+  courseId        String
+  course          Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title           String
+  order           Int              @default(0)
+  contentMarkdown String?          @db.Text
+  videoUrl        String?
+  durationMinutes Int?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  progress        LessonProgress[]
+
+  @@map("lessons")
+}
+
+model LessonProgress {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  isCompleted Boolean   @default(false)
+  completedAt DateTime?
+
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, lessonId])
+  @@map("lesson_progress")
+}
+
+model CallAudit {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  title           String        @default("Аудит звонка")
+  audioUrl        String?
+  durationSeconds Int?
+  transcription   String?       @db.Text
+  scoreOverall    Int?          // 0 - 100 баллов
+  criteriaJson    Json?         // Оценки по критериям Есиковой
+  recommendations String?       @db.Text
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("call_audits")
+}
+
+model Lead {
+  id        String     @id @default(cuid())
+  name      String
+  phone     String
+  email     String?
+  source    String?    // e.g. "landing_scripts", "book_funnel", "medical"
+  message   String?
+  status    LeadStatus @default(NEW)
+
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@map("leads")
+}
